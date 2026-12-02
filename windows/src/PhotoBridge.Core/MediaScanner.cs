@@ -167,7 +167,7 @@ public sealed class MetadataCache
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+            System.IO.Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
             var tmp = _file + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(_entries));
             File.Move(tmp, _file, overwrite: true);   // our own cache file only
