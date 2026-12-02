@@ -31,6 +31,7 @@ public sealed class Settings
 
     public void Save()
     {
+        if (App.SmokeTest is not null) return;   // CI smoke test must not change real settings
         try
         {
             Directory.CreateDirectory(DataFolder);

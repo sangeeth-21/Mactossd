@@ -36,6 +36,35 @@ jobs:
           -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:Version=${{ env.APP_VERSION }}
           -o dist/app
 
+      - name: Smoke test (launch the real exe on Windows and check the comparison)
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $root = Join-Path $env:RUNNER_TEMP 'smoke'
+          $pc = Join-Path $root 'pc'; $drive = Join-Path $root 'drive'
+          New-Item -ItemType Directory -Force -Path $pc, $drive | Out-Null
+          function New-Photo($path, $color) {
+            $bmp = New-Object System.Drawing.Bitmap 640, 480
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.Clear([System.Drawing.Color]::FromName($color))
+            $g.FillEllipse([System.Drawing.Brushes]::White, 100, 100, 200, 150)
+            $g.Dispose(); $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Jpeg); $bmp.Dispose()
+          }
+          New-Photo "$pc\IMG_0001.jpg" 'SteelBlue'      # on both (identical copy)
+          New-Photo "$pc\IMG_0002.jpg" 'Tomato'         # only on PC
+          Copy-Item "$pc\IMG_0001.jpg" "$drive\IMG_0001.jpg"
+          New-Photo "$drive\IMG_0003.jpg" 'SeaGreen'    # only on drive
+          $result = Join-Path $root 'result.txt'
+          $p = Start-Process -FilePath dist\app\PhotoBridge.exe -ArgumentList '--smoke-test', "`"$pc`"", "`"$drive`"", "`"$result`"" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'PhotoBridge did not finish within 2 minutes' }
+          $text = Get-Content $result -Raw
+          Write-Host "Exit code: $($p.ExitCode)"; Write-Host $text
+          if ($p.ExitCode -ne 0 -or -not $text.StartsWith('OK')) { throw 'Smoke test failed' }
+          if ($text -notmatch 'items=3 both=1 pcOnly=1 driveOnly=1 visible=3') { throw 'Unexpected comparison result' }
+          # Safety: the test files must be untouched.
+          if ((Get-ChildItem $pc).Count -ne 2 -or (Get-ChildItem $drive).Count -ne 2) { throw 'Files changed during smoke test' }
+          Write-Host 'Smoke test passed: app started, scanned, compared correctly and changed nothing.'
+
       - name: Build installer (Inno Setup)
         shell: pwsh
         run: |

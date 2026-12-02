@@ -13,7 +13,16 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = _vm;
-        Loaded += async (_, _) => await _vm.InitializeAsync();
+        Loaded += async (_, _) =>
+        {
+            await _vm.InitializeAsync();
+            if (App.SmokeTest is { } smoke)
+            {
+                await Task.Delay(1500);                              // let the grid render and thumbnails load
+                System.IO.File.WriteAllText(smoke.Result, "OK " + _vm.SmokeReport());
+                Application.Current.Shutdown(0);
+            }
+        };
         PreviewKeyDown += OnPreviewKeyDown;
     }
 

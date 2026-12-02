@@ -37,6 +37,11 @@ public sealed class MainViewModel : ObservableObject
 
     public MainViewModel()
     {
+        if (App.SmokeTest is { } smoke)
+        {
+            _settings.PcFolder = smoke.Pc;
+            _settings.DriveFolder = smoke.Drive;
+        }
         _thumbnailSize = _settings.ThumbnailSize;
         _sort = Enum.TryParse<SortOrder>(_settings.SortOrder, out var s) ? s : SortOrder.Newest;
 
@@ -1181,6 +1186,12 @@ public sealed class MainViewModel : ObservableObject
         JunkCategory.Messaging => Brushes.SeaGreen,
         _ => Brushes.PaleVioletRed,
     };
+
+    /// <summary>One-line summary of what the app shows, for the CI smoke test.</summary>
+    public string SmokeReport() =>
+        $"items={_items.Count} both={_items.Count(i => i.Status == MatchStatus.Both)} " +
+        $"pcOnly={_items.Count(i => i.Status == MatchStatus.PcOnly)} driveOnly={_items.Count(i => i.Status == MatchStatus.DriveOnly)} " +
+        $"visible={_visible.Count} rows={Rows.Count} pcStatus=\"{PcStatus}\" driveStatus=\"{DriveStatus}\" storage={HasDriveStorage}";
 
     public void Shutdown()
     {
