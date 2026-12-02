@@ -4,3 +4,8 @@ build/
 *.xcodeproj
 DerivedData/
 .DS_Store
+
+# Windows build output
+windows/**/bin/
+windows/**/obj/
+dist/
