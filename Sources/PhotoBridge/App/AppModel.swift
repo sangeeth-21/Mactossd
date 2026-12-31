@@ -12,6 +12,7 @@ final class AppModel {
         static let unnamed = "includeUnnamedPeople"
         static let library = "photosLibraryPath"
         static let sort = "sortOrder"
+        static let groupByMonth = "groupByMonth"
     }
 
     @ObservationIgnored private let photoService = PhotoLibraryService.shared
@@ -45,6 +46,21 @@ final class AppModel {
 
     var filter: CompareFilter = .all { didSet { if oldValue != filter { applyFilters() } } }
     var mediaFilter: MediaFilter = .all { didSet { if oldValue != mediaFilter { applyFilters() } } }
+    /// Show only one year or one month (from the sidebar Timeline).
+    var dateFilter: DateFilter? { didSet { if oldValue != dateFilter { applyFilters() } } }
+    /// Split the grid into Year › Month sections with their own Select buttons.
+    var groupByMonth: Bool = UserDefaults.standard.object(forKey: Keys.groupByMonth) as? Bool ?? true {
+        didSet {
+            guard oldValue != groupByMonth else { return }
+            UserDefaults.standard.set(groupByMonth, forKey: Keys.groupByMonth)
+            applyFilters()
+        }
+    }
+    /// Month sections of the visible items (empty when not grouping).
+    private(set) var sections: [MonthSection] = []
+    /// Years › months with counts, for the sidebar (respects every filter except the date filter).
+    private(set) var timeline: [TimelineYear] = []
+    var isGrouped: Bool { !sections.isEmpty }
     var searchText = "" { didSet { if oldValue != searchText { applyFilters(); applyDeviceFilters() } } }
     var sortOrder: SortOrder {
         didSet {
@@ -106,7 +122,7 @@ final class AppModel {
     // MARK: Show everything
 
     var hasActiveFilters: Bool {
-        filter != .all || junkFilter != nil || !selectedPeople.isEmpty || mediaFilter != .all
+        filter != .all || junkFilter != nil || !selectedPeople.isEmpty || mediaFilter != .all || dateFilter != nil
             || !searchText.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
@@ -116,6 +132,7 @@ final class AppModel {
         junkFilter = nil
         selectedPeople = []
         mediaFilter = .all
+        dateFilter = nil
         searchText = ""
         filter = .all
         applyFilters()
@@ -322,7 +339,10 @@ final class AppModel {
         isMatching = true
         let p = photos, f = diskFiles, order = sortOrder
         let result = await Task.detached(priority: .userInitiated) {
-            Self.sort(await Matcher.match(photos: p, files: f), by: order)
+            // Each id must appear once: SwiftUI's grid can crash on repeated ids.
+            var seen = Set<String>()
+            let unique = await Matcher.match(photos: p, files: f).filter { seen.insert($0.id).inserted }
+            return Self.sort(unique, by: order)
         }.value
         guard generation == matchGeneration else { return }
         isMatching = false
@@ -362,6 +382,8 @@ final class AppModel {
         var analyzed = 0
         var out: [CompareItem] = []
         out.reserveCapacity(items.count)
+        var yearCounts: [Int: Int] = [:]
+        var monthCounts: [MonthKey: Int] = [:]
 
         for item in items {
             let flags = junkFlags(for: item)
@@ -385,7 +407,12 @@ final class AppModel {
             if passesCompare && !flags.subtracting(.analyzed).isEmpty {
                 for cat in JunkCategory.allCases where flags.contains(cat.flag) { jc[cat, default: 0] += 1 }
             }
-            if passesCompare && passesJunk { out.append(item) }
+            guard passesCompare && passesJunk else { continue }
+            let month = MonthKey(item.date)
+            yearCounts[month.year, default: 0] += 1
+            monthCounts[month, default: 0] += 1
+            if let dateFilter, !dateFilter.includes(month) { continue }
+            out.append(item)
         }
         if junkFilter == .duplicates {
             // Keep each group's copies next to each other, in group order.
@@ -400,6 +427,60 @@ final class AppModel {
         analyzedCount = analyzed
         visibleItems = out
         viewSummary = SizeSummary.of(out)
+        timeline = yearCounts.keys.sorted(by: >).map { year in
+            let months = monthCounts.filter { $0.key.year == year }
+                .map { TimelineMonth(key: $0.key, count: $0.value) }
+                .sorted { $0.key > $1.key }
+            return TimelineYear(year: year, count: yearCounts[year] ?? 0, months: months)
+        }
+        sections = buildSections(out)
+    }
+
+    /// Groups the visible items into consecutive month sections (only for date sort orders).
+    private func buildSections(_ list: [CompareItem]) -> [MonthSection] {
+        guard groupByMonth, sortOrder != .name, junkFilter != .duplicates, !list.isEmpty else { return [] }
+        var result: [MonthSection] = []
+        var index: [MonthKey: Int] = [:]
+        for item in list {
+            let key = MonthKey(item.date)
+            if let i = index[key] {
+                result[i].items.append(item)
+                result[i].bytes += item.byteSize
+            } else {
+                index[key] = result.count
+                result.append(MonthSection(key: key, items: [item], bytes: item.byteSize, startsYear: false))
+            }
+        }
+        var lastYear: Int?
+        for i in result.indices {
+            result[i].startsYear = result[i].key.year != lastYear
+            lastYear = result[i].key.year
+        }
+        return result
+    }
+
+    // MARK: Month / year selection
+
+    func isFullySelected(_ items: [CompareItem]) -> Bool {
+        !items.isEmpty && items.allSatisfy { selection.contains($0.id) }
+    }
+
+    /// Selects every item of a month (or year), or deselects them if they're all selected already.
+    func toggleSelection(of items: [CompareItem]) {
+        let ids = items.map(\.id)
+        if isFullySelected(items) {
+            selection.subtract(ids)
+        } else {
+            selection.formUnion(ids)
+        }
+    }
+
+    func items(inYear year: Int) -> [CompareItem] {
+        sections.filter { $0.key.year == year }.flatMap(\.items)
+    }
+
+    func bytes(inYear year: Int) -> Int64 {
+        sections.filter { $0.key.year == year }.reduce(0) { $0 + $1.bytes }
     }
 
     func junkFlags(for item: CompareItem) -> JunkFlags {
@@ -712,6 +793,49 @@ final class AppModel {
     }
 
     func cancelActivity() { activityTask?.cancel() }
+
+    // MARK: - Copy to iPhone (AirDrop)
+
+    @ObservationIgnored private lazy var airDrop: AirDropService = {
+        let service = AirDropService()
+        service.onFinish = { [weak self] ok, error in
+            if ok {
+                self?.showBanner("Sent to iPhone with AirDrop. The photos are in the iPhone's Photos app.")
+            } else if let error {
+                self?.showBanner("AirDrop failed: \(error)", isError: true)
+            }
+        }
+        return service
+    }()
+
+    func copySelectionToIPhone() { copyToIPhone(selectedItems) }
+
+    /// Sends the original files to an iPhone with AirDrop (full quality, saved into its Photos app).
+    func copyToIPhone(_ list: [CompareItem]) {
+        guard !list.isEmpty else { showBanner("Select photos to send to the iPhone first."); return }
+        guard activity == nil, !airDrop.isBusy else { return }
+        guard AirDropService.isAvailable else {
+            showBanner(AirDropService.AirDropError.unavailable.localizedDescription, isError: true)
+            return
+        }
+        activity = Activity(title: "Preparing for iPhone", total: list.count)
+        activityTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await airDrop.send(list) { done, _ in self.activity?.completed = done }
+                activity = nil
+                activityTask = nil
+                showBanner("Choose your iPhone in the AirDrop window. Unlock it and keep Wi-Fi and Bluetooth on.")
+            } catch is CancellationError {
+                activity = nil
+                activityTask = nil
+            } catch {
+                activity = nil
+                activityTask = nil
+                showBanner("Couldn't prepare the photos: \(error.localizedDescription)", isError: true)
+            }
+        }
+    }
 
     // MARK: - Delete
 

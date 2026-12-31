@@ -103,3 +103,22 @@ struct UnsafeSendablePointer<T>: @unchecked Sendable {
 
 // NSImage instances are never mutated after creation in this app, so sharing them across tasks is safe.
 extension NSImage: @retroactive @unchecked Sendable {}
+
+/// Wraps a continuation so it is resumed at most once. Some system callbacks can fire twice
+/// (e.g. after a device disconnects); resuming a continuation twice would crash the app.
+final class ResumeOnce<T, E: Error>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, E>?
+
+    init(_ continuation: CheckedContinuation<T, E>) { self.continuation = continuation }
+
+    private func take() -> CheckedContinuation<T, E>? {
+        lock.lock(); defer { lock.unlock() }
+        let c = continuation
+        continuation = nil
+        return c
+    }
+
+    func resume(_ value: T) { take()?.resume(returning: value) }
+    func fail(_ error: E) { take()?.resume(throwing: error) }
+}

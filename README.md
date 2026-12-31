@@ -55,6 +55,13 @@ needs the `Info.plist` usage strings.
     Only strong evidence counts: identical SHA-256 checksum, the same shot saved twice (same name, second and size), or the same
     second and size plus a near-identical picture. Burst shots and lookalikes taken at different times are never flagged.
 
+11. **Year & month view**: the grid is split into years and months (toggle under *Sort › Group by Year & Month*).
+    Each month has **Select**, and each year has **Select Year**. The **…** menu copies the whole month or year to the SSD, to Photos or to iPhone.
+    The sidebar **Timeline** lists years › months with counts; click one to show only that period.
+12. **Copy to iPhone** (toolbar, right-click, ⇧⌘P): sends the original files with **AirDrop**, and they land in the iPhone's Photos app
+    at full quality. iPhones don't accept files over the USB cable, so AirDrop is the route.
+13. Closing the window keeps PhotoBridge running (click the Dock icon to reopen). Quitting during a copy asks first.
+
 ## Safety guarantees
 
 - **Nothing is deleted unless you click Delete and confirm.** The confirmation alert's default button is *Cancel*, so

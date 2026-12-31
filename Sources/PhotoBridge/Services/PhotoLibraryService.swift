@@ -141,8 +141,9 @@ final class PhotoLibraryService: @unchecked Sendable {
         options.deliveryMode = .automatic
         options.version = .current
         return await withCheckedContinuation { continuation in
+            let once = ResumeOnce(continuation)
             imageManager.requestPlayerItem(forVideo: asset, options: options) { item, _ in
-                continuation.resume(returning: item)
+                once.resume(item)
             }
         }
     }

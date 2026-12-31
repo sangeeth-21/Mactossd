@@ -8,17 +8,25 @@ struct PhotoGridView: View {
         let size = model.thumbnailSize
         let columns = [GridItem(.adaptive(minimum: size, maximum: size * 1.45), spacing: 12)]
         ScrollView {
-            LazyVGrid(columns: columns, spacing: 16) {
-                ForEach(model.visibleItems) { item in
-                    ThumbnailCell(item: item, size: size, isSelected: model.selection.contains(item.id),
-                                  selectMode: model.selectMode,
-                                  copies: model.duplicateGroup(for: item)?.itemIDs.count ?? 0)
-                        .onTapGesture { model.handleClick(on: item); focused = true }
-                        .onDrag { model.dragProvider(for: item) }
-                        .contextMenu { ItemContextMenu(item: item) }
+            if model.isGrouped {
+                // Year › Month sections; month headers stay pinned while scrolling.
+                LazyVGrid(columns: columns, spacing: 16, pinnedViews: [.sectionHeaders]) {
+                    ForEach(model.sections) { section in
+                        Section {
+                            ForEach(section.items) { cell($0, size) }
+                        } header: {
+                            MonthHeader(section: section)
+                        }
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            } else {
+                LazyVGrid(columns: columns, spacing: 16) {
+                    ForEach(model.visibleItems) { cell($0, size) }
+                }
+                .padding(16)
             }
-            .padding(16)
         }
         .background(Color(nsColor: .controlBackgroundColor))
         .focusable()
@@ -33,6 +41,105 @@ struct PhotoGridView: View {
         .onKeyPress(.delete) { model.requestDeleteSelection(); return .handled }
         .onCommand(#selector(NSResponder.selectAll(_:))) { model.selectAllVisible() }
         .onAppear { focused = true }
+    }
+
+    private func cell(_ item: CompareItem, _ size: Double) -> some View {
+        ThumbnailCell(item: item, size: size, isSelected: model.selection.contains(item.id),
+                      selectMode: model.selectMode,
+                      copies: model.duplicateGroup(for: item)?.itemIDs.count ?? 0)
+            .onTapGesture { model.handleClick(on: item); focused = true }
+            .onDrag { model.dragProvider(for: item) }
+            .contextMenu { ItemContextMenu(item: item) }
+    }
+}
+
+/// Section header: the year title (on the first month of each year) and the month bar with
+/// count, size, Select and copy actions for the whole month.
+struct MonthHeader: View {
+    @Environment(AppModel.self) private var model
+    let section: MonthSection
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if section.startsYear {
+                YearTitle(year: section.key.year)
+                    .padding(.top, 14)
+            }
+            HStack(spacing: 10) {
+                Text(section.key.isUnknown ? "Unknown date" : section.key.monthName)
+                    .font(.headline)
+                if !section.key.isUnknown {
+                    Text(String(section.key.year)).font(.headline).foregroundStyle(.secondary)
+                }
+                Text("\(section.items.count.formatted()) · \(Format.bytes(section.bytes))")
+                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                Spacer()
+                let all = model.isFullySelected(section.items)
+                Button {
+                    model.toggleSelection(of: section.items)
+                } label: {
+                    Label(all ? "Deselect" : "Select", systemImage: all ? "checkmark.circle.fill" : "checkmark.circle")
+                }
+                .controlSize(.small)
+                .help(all ? "Deselect this month" : "Select every photo and video in \(section.key.title)")
+                GroupActionsMenu(items: section.items, title: section.key.title)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(.bar, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.separator))
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 2)
+    }
+}
+
+private struct YearTitle: View {
+    @Environment(AppModel.self) private var model
+    let year: Int
+
+    var body: some View {
+        let items = model.items(inYear: year)
+        let all = model.isFullySelected(items)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(year == 0 ? "Unknown date" : String(year))
+                .font(.system(size: 26, weight: .bold, design: .rounded))
+            Text("\(items.count.formatted()) items · \(Format.bytes(model.bytes(inYear: year)))")
+                .foregroundStyle(.secondary).monospacedDigit()
+            Spacer()
+            Button(all ? "Deselect Year" : "Select Year") { model.toggleSelection(of: items) }
+                .controlSize(.small)
+                .help("Select every photo and video shown for \(year == 0 ? "unknown dates" : String(year))")
+            GroupActionsMenu(items: items, title: year == 0 ? "Unknown date" : String(year))
+        }
+    }
+}
+
+/// "…" menu for a month or year: copy the whole group in one click.
+struct GroupActionsMenu: View {
+    @Environment(AppModel.self) private var model
+    let items: [CompareItem]
+    let title: String
+
+    var body: some View {
+        let toDisk = items.filter(\.canCopyToDisk).count
+        let toPhotos = items.filter(\.canImportToPhotos).count
+        Menu {
+            Button("Copy \(toDisk.formatted()) to SSD") { model.copyToDisk(items) }
+                .disabled(toDisk == 0)
+            Button("Add \(toPhotos.formatted()) to Photos") { model.importToPhotos(items) }
+                .disabled(toPhotos == 0)
+            Button("Copy \(items.count.formatted()) to iPhone (AirDrop)…") { model.copyToIPhone(items) }
+            Divider()
+            Button("Delete \(items.count.formatted())…", role: .destructive) { model.requestDelete(items) }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(model.activity != nil)
+        .help("Copy or delete everything in \(title)")
     }
 }
 
@@ -186,6 +293,9 @@ struct ItemContextMenu: View {
             .disabled(copyable == 0)
         Button(importable > 1 ? "Add \(importable) to Photos" : "Add to Photos") { model.importToPhotos(targets) }
             .disabled(importable == 0)
+        Button(targets.count > 1 ? "Copy \(targets.count) to iPhone (AirDrop)…" : "Copy to iPhone (AirDrop)…") {
+            model.copyToIPhone(targets)
+        }
         Divider()
         if item.file != nil {
             Button("Reveal in Finder") { model.reveal(targets) }

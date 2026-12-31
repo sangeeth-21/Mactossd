@@ -2,12 +2,33 @@ import AppKit
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Set by the app so quitting can check for copies in progress.
+    weak var model: AppModel?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Closing the window (red button / ⌘W) keeps PhotoBridge running, so a copy never stops by accident.
+    /// Click the Dock icon to bring the window back; quit with ⌘Q.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { for window in sender.windows where window.canBecomeMain { window.makeKeyAndOrderFront(nil) } }
+        return true
+    }
+
+    /// Asks before quitting while files are being copied or deleted.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let activity = MainActor.assumeIsolated({ model?.activity }) else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "\(activity.title) is still in progress."
+        alert.informativeText = "\(activity.completed + activity.failed) of \(activity.total) done. Quitting now stops it; files already copied are kept."
+        alert.addButton(withTitle: "Keep Running")
+        alert.addButton(withTitle: "Quit Anyway")
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
 }
 
 @main
@@ -20,7 +41,10 @@ struct PhotoBridgeApp: App {
             ContentView()
                 .environment(model)
                 .frame(minWidth: 980, minHeight: 620)
-                .task { model.start() }
+                .task {
+                    appDelegate.model = model
+                    model.start()
+                }
         }
         .defaultSize(width: 1380, height: 880)
         .commands { AppCommands(model: model) }
@@ -47,6 +71,8 @@ struct AppCommands: Commands {
                 .keyboardShortcut("e", modifiers: [.command, .shift])
             Button("Add Selection to Photos") { model.importCurrentSelectionToPhotos() }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
+            Button("Copy Selection to iPhone (AirDrop)…") { model.copySelectionToIPhone() }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
             Divider()
             Button("Select All Images") { if !model.allCurrentSelected { model.toggleSelectAllCurrent() } }
             Button("Deselect All") { model.clearSelection() }

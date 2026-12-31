@@ -284,6 +284,15 @@ private struct MultiSelectionSummary: View {
                 .buttonStyle(.bordered)
                 .disabled(sum.diskOnly.count == 0 || model.activity != nil)
 
+                Button {
+                    model.copyToIPhone(items)
+                } label: {
+                    Label("Copy \(items.count.formatted()) to iPhone (AirDrop)", systemImage: "iphone.and.arrow.forward")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.activity != nil)
+
                 Button(role: .destructive) {
                     model.requestDelete(items)
                 } label: {

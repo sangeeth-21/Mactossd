@@ -39,6 +39,7 @@ enum Media {
 
     static func duration(_ seconds: Double) -> String {
         guard seconds > 0 else { return "" }
+        guard seconds.isFinite, seconds < 1e7 else { return "" }
         let s = Int(seconds.rounded())
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
                          : String(format: "%d:%02d", s / 60, s % 60)
@@ -79,10 +80,9 @@ struct CompareItem: Identifiable, Hashable, Sendable {
     var file: DiskFile?
 
     init(photo: PhotoAsset?, file: DiskFile?) {
-        precondition(photo != nil || file != nil)
         self.photo = photo
         self.file = file
-        self.id = photo.map { "p:" + $0.id } ?? "d:" + file!.id
+        self.id = photo.map { "p:" + $0.id } ?? file.map { "d:" + $0.id } ?? "x:" + UUID().uuidString
     }
 
     var status: MatchStatus {
@@ -419,5 +419,79 @@ struct DiskStorage: Equatable {
         return DiskStorage(name: v.volumeName ?? url.lastPathComponent,
                            format: v.volumeLocalizedFormatDescription ?? "",
                            total: Int64(total), free: min(free, Int64(total)))
+    }
+}
+
+// MARK: - Year / month timeline
+
+/// A calendar month (or "Unknown date" when month == 0 and year == 0).
+struct MonthKey: Hashable, Comparable, Sendable {
+    let year: Int
+    let month: Int
+
+    static let unknown = MonthKey(year: 0, month: 0)
+
+    init(year: Int, month: Int) {
+        self.year = year
+        self.month = month
+    }
+
+    init(_ date: Date?) {
+        guard let date else { self = .unknown; return }
+        let c = Calendar.current.dateComponents([.year, .month], from: date)
+        self.init(year: c.year ?? 0, month: c.month ?? 0)
+    }
+
+    var isUnknown: Bool { year == 0 }
+    var id: String { String(format: "%04d-%02d", year, month) }
+
+    var monthName: String {
+        guard !isUnknown, (1 ... 12).contains(month) else { return "Unknown date" }
+        return Calendar.current.monthSymbols[month - 1]
+    }
+
+    var title: String { isUnknown ? "Unknown date" : "\(monthName) \(year)" }
+
+    static func < (a: MonthKey, b: MonthKey) -> Bool { (a.year, a.month) < (b.year, b.month) }
+}
+
+/// One month of the grid: header + its items (in the current sort order).
+struct MonthSection: Identifiable {
+    let key: MonthKey
+    var items: [CompareItem]
+    var bytes: Int64
+    /// True for the first month shown of a year, so the year title is drawn above it.
+    var startsYear: Bool
+    var id: String { key.id }
+}
+
+/// Sidebar timeline entry.
+struct TimelineYear: Identifiable, Equatable {
+    let year: Int
+    var count: Int
+    var months: [TimelineMonth]
+    var id: Int { year }
+    var title: String { year == 0 ? "Unknown date" : String(year) }
+}
+
+struct TimelineMonth: Identifiable, Equatable {
+    let key: MonthKey
+    var count: Int
+    var id: String { key.id }
+}
+
+/// Filter by a whole year (month == nil) or a single month.
+struct DateFilter: Equatable {
+    let year: Int
+    let month: Int?
+
+    func includes(_ key: MonthKey) -> Bool {
+        key.year == year && (month == nil || key.month == month)
+    }
+
+    var title: String {
+        if year == 0 { return "Unknown date" }
+        guard let month else { return String(year) }
+        return MonthKey(year: year, month: month).title
     }
 }

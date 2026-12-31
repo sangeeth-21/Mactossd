@@ -83,6 +83,15 @@ struct BrowserView: View {
                 .disabled(model.currentImportableCount == 0 || model.activity != nil)
                 .help("Import the selected SSD images into Photos (⇧⌘I)")
 
+                Button {
+                    model.copySelectionToIPhone()
+                } label: {
+                    Label("Copy to iPhone", systemImage: "iphone.and.arrow.forward")
+                }
+                .labelStyle(.titleAndIcon)
+                .disabled(model.isBrowsingDevice || model.selection.isEmpty || model.activity != nil)
+                .help("Send the selected originals to your iPhone with AirDrop (⇧⌘P)")
+
                 Button(role: .destructive) {
                     model.requestDeleteSelection()
                 } label: {
@@ -105,6 +114,8 @@ struct BrowserView: View {
                         ForEach(SortOrder.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.inline)
+                    Divider()
+                    Toggle("Group by Year & Month", isOn: $model.groupByMonth)
                 } label: {
                     Label("Sort", systemImage: "arrow.up.arrow.down")
                 }
@@ -371,6 +382,9 @@ struct ActiveFiltersBar: View {
                             let names = model.people.filter { model.selectedPeople.contains($0.id) }.map(\.name)
                             chip(names.prefix(2).joined(separator: ", ") + (names.count > 2 ? " +\(names.count - 2)" : ""),
                                  "person.2.fill") { model.selectedPeople = [] }
+                        }
+                        if let date = model.dateFilter {
+                            chip(date.title, "calendar") { model.dateFilter = nil }
                         }
                         if model.mediaFilter != .all {
                             chip(model.mediaFilter.title, model.mediaFilter.systemImage) { model.mediaFilter = .all }

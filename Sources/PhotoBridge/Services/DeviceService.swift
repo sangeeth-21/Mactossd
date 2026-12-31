@@ -88,8 +88,9 @@ final class DeviceService: NSObject {
     func thumbnail(for fileID: String, maxPixel: Int) async -> NSImage? {
         guard let file = files[fileID] else { return nil }
         let data: Data? = await withCheckedContinuation { continuation in
+            let once = ResumeOnce(continuation)
             file.requestThumbnailData(options: [.imageSourceThumbnailMaxPixelSize: maxPixel]) { data, _ in
-                continuation.resume(returning: data)
+                once.resume(data)
             }
         }
         guard let data else { return nil }
@@ -106,11 +107,12 @@ final class DeviceService: NSObject {
             .overwrite: false,
         ]
         let saved: String = try await withCheckedThrowingContinuation { continuation in
+            let once = ResumeOnce(continuation)
             _ = file.requestDownload(options: options) { name, error in
                 if let error {
-                    continuation.resume(throwing: error)
+                    once.fail(error)
                 } else {
-                    continuation.resume(returning: name ?? filename)
+                    once.resume(name ?? filename)
                 }
             }
         }
@@ -122,7 +124,7 @@ final class DeviceService: NSObject {
 
 extension DeviceService: ICDeviceBrowserDelegate {
     nonisolated func deviceBrowser(_ browser: ICDeviceBrowser, didAdd device: ICDevice, moreComing: Bool) {
-        MainActor.assumeIsolated {
+        onMain { [self] in
             guard let camera = device as? ICCameraDevice else { return }
             cameras[id(of: camera)] = camera
             if !moreComing { publishDevices() }
@@ -130,7 +132,7 @@ extension DeviceService: ICDeviceBrowserDelegate {
     }
 
     nonisolated func deviceBrowser(_ browser: ICDeviceBrowser, didRemove device: ICDevice, moreGoing: Bool) {
-        MainActor.assumeIsolated {
+        onMain { [self] in
             let key = id(of: device)
             cameras.removeValue(forKey: key)
             files = files.filter { !$0.key.hasPrefix(key + "|") }
@@ -142,7 +144,7 @@ extension DeviceService: ICDeviceBrowserDelegate {
 
 extension DeviceService: ICCameraDeviceDelegate {
     nonisolated func device(_ device: ICDevice, didOpenSessionWithError error: (any Error)?) {
-        MainActor.assumeIsolated {
+        onMain { [self] in
             let key = id(of: device)
             if let error {
                 onStateChanged?(key, .failed(error.localizedDescription))
@@ -155,11 +157,11 @@ extension DeviceService: ICCameraDeviceDelegate {
     }
 
     nonisolated func device(_ device: ICDevice, didCloseSessionWithError error: (any Error)?) {
-        MainActor.assumeIsolated { onStateChanged?(id(of: device), .idle) }
+        onMain { [self] in onStateChanged?(id(of: device), .idle) }
     }
 
     nonisolated func didRemove(_ device: ICDevice) {
-        MainActor.assumeIsolated {
+        onMain { [self] in
             let key = id(of: device)
             cameras.removeValue(forKey: key)
             onStateChanged?(key, .idle)
@@ -168,7 +170,7 @@ extension DeviceService: ICCameraDeviceDelegate {
     }
 
     nonisolated func deviceDidBecomeReady(withCompleteContentCatalog device: ICCameraDevice) {
-        MainActor.assumeIsolated {
+        onMain { [self] in
             if device.isAccessRestrictedAppleDevice {
                 onStateChanged?(id(of: device), .locked)
             } else {
@@ -178,22 +180,22 @@ extension DeviceService: ICCameraDeviceDelegate {
     }
 
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {
-        MainActor.assumeIsolated { rebuildCatalog(for: camera) }
+        onMain { [self] in rebuildCatalog(for: camera) }
     }
 
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {
-        MainActor.assumeIsolated { rebuildCatalog(for: camera) }
+        onMain { [self] in rebuildCatalog(for: camera) }
     }
 
     nonisolated func cameraDeviceDidRemoveAccessRestriction(_ device: ICDevice) {
-        MainActor.assumeIsolated {
+        onMain { [self] in
             onStateChanged?(id(of: device), .loading)
             if let camera = device as? ICCameraDevice { rebuildCatalog(for: camera, delay: 1.0) }
         }
     }
 
     nonisolated func cameraDeviceDidEnableAccessRestriction(_ device: ICDevice) {
-        MainActor.assumeIsolated { onStateChanged?(id(of: device), .locked) }
+        onMain { [self] in onStateChanged?(id(of: device), .locked) }
     }
 
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didReceiveThumbnail thumbnail: CGImage?,
@@ -203,4 +205,14 @@ extension DeviceService: ICCameraDeviceDelegate {
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didRenameItems items: [ICCameraItem]) {}
     nonisolated func cameraDeviceDidChangeCapability(_ camera: ICCameraDevice) {}
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didReceivePTPEvent eventData: Data) {}
+}
+
+/// Runs `work` on the main actor. ImageCaptureCore usually calls delegates on the main thread, but not
+/// always; `MainActor.assumeIsolated` would crash the app in that case, so hop safely instead.
+private func onMain(_ work: @escaping @MainActor () -> Void) {
+    if Thread.isMainThread {
+        MainActor.assumeIsolated(work)
+    } else {
+        DispatchQueue.main.async { MainActor.assumeIsolated(work) }
+    }
 }

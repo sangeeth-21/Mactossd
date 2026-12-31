@@ -7,12 +7,13 @@ enum ThumbnailLoader {
     nonisolated(unsafe) private static let cache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
         c.countLimit = 5000
-        c.totalCostLimit = 600 * 1024 * 1024
+        c.totalCostLimit = 350 * 1024 * 1024
         return c
     }()
 
     static func bucket(_ pixels: CGFloat) -> Int {
-        max(128, Int((pixels / 128).rounded(.up)) * 128)
+        guard pixels.isFinite, pixels > 0 else { return 256 }
+        return min(4096, max(128, Int((pixels / 128).rounded(.up)) * 128))
     }
 
     private static func resolve(_ item: CompareItem, _ prefer: ImageSource?) -> (ImageSource, String)? {

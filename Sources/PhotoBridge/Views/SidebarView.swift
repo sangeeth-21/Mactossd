@@ -39,6 +39,12 @@ struct SidebarView: View {
                 }
             }
 
+            if !model.isBrowsingDevice && !model.timeline.isEmpty {
+                Section("Timeline") {
+                    TimelineSection()
+                }
+            }
+
             Section("People") {
                 PeopleSection()
             }
@@ -494,5 +500,54 @@ private struct ShowAllRow: View {
         }
         .buttonStyle(.plain)
         .help("Show every photo and video (clears Unwanted, People, media and search filters)")
+    }
+}
+
+/// Years with their months. Click a year or month to show only that period; click again to show all.
+private struct TimelineSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var expanded: Set<Int> = []
+
+    var body: some View {
+        ForEach(model.timeline) { year in
+            DisclosureGroup(isExpanded: Binding(
+                get: { expanded.contains(year.year) || model.dateFilter?.year == year.year },
+                set: { if $0 { expanded.insert(year.year) } else { expanded.remove(year.year) } }
+            )) {
+                ForEach(year.months) { month in
+                    row(title: month.key.isUnknown ? "Unknown date" : month.key.monthName, count: month.count,
+                        active: model.dateFilter == DateFilter(year: month.key.year, month: month.key.month),
+                        bold: false) {
+                        toggle(DateFilter(year: month.key.year, month: month.key.month))
+                    }
+                }
+            } label: {
+                row(title: year.title, count: year.count,
+                    active: model.dateFilter == DateFilter(year: year.year, month: nil), bold: true) {
+                    toggle(DateFilter(year: year.year, month: nil))
+                }
+            }
+        }
+    }
+
+    private func toggle(_ f: DateFilter) {
+        model.dateFilter = model.dateFilter == f ? nil : f
+    }
+
+    private func row(title: String, count: Int, active: Bool, bold: Bool, action: @escaping () -> Void) -> some View {
+        HStack {
+            Image(systemName: bold ? "calendar" : "calendar.day.timeline.left")
+                .foregroundStyle(active ? Color.accentColor : .secondary)
+                .frame(width: 18)
+            Text(title).fontWeight(bold ? .semibold : .regular)
+            Spacer()
+            Text(count.formatted()).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2).padding(.horizontal, 4)
+        .background(active ? Color.accentColor.opacity(0.14) : .clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
+        .help(active ? "Show all dates" : "Show only \(title)")
     }
 }
