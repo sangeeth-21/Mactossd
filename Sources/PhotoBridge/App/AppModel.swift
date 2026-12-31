@@ -12,7 +12,7 @@ final class AppModel {
         static let unnamed = "includeUnnamedPeople"
         static let library = "photosLibraryPath"
         static let sort = "sortOrder"
-        static let groupByMonth = "groupByMonth"
+        static let groupBy = "groupBy"
     }
 
     @ObservationIgnored private let photoService = PhotoLibraryService.shared
@@ -49,10 +49,10 @@ final class AppModel {
     /// Show only one year or one month (from the sidebar Timeline).
     var dateFilter: DateFilter? { didSet { if oldValue != dateFilter { applyFilters() } } }
     /// Split the grid into Year › Month sections with their own Select buttons.
-    var groupByMonth: Bool = UserDefaults.standard.object(forKey: Keys.groupByMonth) as? Bool ?? true {
+    var groupBy: GroupBy = GroupBy(rawValue: UserDefaults.standard.string(forKey: Keys.groupBy) ?? "") ?? .month {
         didSet {
-            guard oldValue != groupByMonth else { return }
-            UserDefaults.standard.set(groupByMonth, forKey: Keys.groupByMonth)
+            guard oldValue != groupBy else { return }
+            UserDefaults.standard.set(groupBy.rawValue, forKey: Keys.groupBy)
             applyFilters()
         }
     }
@@ -217,6 +217,7 @@ final class AppModel {
 
     func start() {
         refreshDiskStorage()
+        runSelfTestIfRequested()
         guard !started else { return }
         started = true
         if photosAccessGranted { loadPhotos() }
@@ -408,10 +409,10 @@ final class AppModel {
                 for cat in JunkCategory.allCases where flags.contains(cat.flag) { jc[cat, default: 0] += 1 }
             }
             guard passesCompare && passesJunk else { continue }
-            let month = MonthKey(item.date)
-            yearCounts[month.year, default: 0] += 1
-            monthCounts[month, default: 0] += 1
-            if let dateFilter, !dateFilter.includes(month) { continue }
+            let full = MonthKey(item.date)
+            yearCounts[full.year, default: 0] += 1
+            monthCounts[full.monthOnly, default: 0] += 1
+            if let dateFilter, !dateFilter.includes(full) { continue }
             out.append(item)
         }
         if junkFilter == .duplicates {
@@ -438,11 +439,11 @@ final class AppModel {
 
     /// Groups the visible items into consecutive month sections (only for date sort orders).
     private func buildSections(_ list: [CompareItem]) -> [MonthSection] {
-        guard groupByMonth, sortOrder != .name, junkFilter != .duplicates, !list.isEmpty else { return [] }
+        guard groupBy != .none, sortOrder != .name, junkFilter != .duplicates, !list.isEmpty else { return [] }
         var result: [MonthSection] = []
         var index: [MonthKey: Int] = [:]
         for item in list {
-            let key = MonthKey(item.date)
+            let key = groupBy.key(for: MonthKey(item.date))
             if let i = index[key] {
                 result[i].items.append(item)
                 result[i].bytes += item.byteSize
@@ -453,7 +454,8 @@ final class AppModel {
         }
         var lastYear: Int?
         for i in result.indices {
-            result[i].startsYear = result[i].key.year != lastYear
+            // Year sections are their own titles; month/day sections get a year title when the year changes.
+            result[i].startsYear = groupBy != .year && result[i].key.year != lastYear
             lastYear = result[i].key.year
         }
         return result
@@ -1351,6 +1353,69 @@ extension AppModel {
             showBanner("\(verb) \(done) \(noun) \(destination) at original quality.")
         } else {
             showBanner("\(verb) \(done) \(noun). \(errors.count) failed: \(errors[0])", isError: true)
+        }
+    }
+}
+
+// MARK: - Date filter helpers
+
+extension AppModel {
+    /// Shows only the day, month or year that contains `date`.
+    func showPeriod(containing date: Date, scope: GroupBy) {
+        if isBrowsingDevice { closeDevice() }
+        dateFilter = DateFilter(date: date, scope: scope)
+    }
+
+    /// Clicking a section title shows only that year, month or day (click again for all dates).
+    func toggleDateFilter(for key: MonthKey) {
+        let f = DateFilter(year: key.year, month: key.month > 0 ? key.month : nil, day: key.day > 0 ? key.day : nil)
+        dateFilter = dateFilter == f ? nil : f
+    }
+
+    /// Earliest and latest dates of all items (for the date picker range).
+    var dateRange: ClosedRange<Date> {
+        let dates = items.compactMap(\.date)
+        guard let lo = dates.min(), let hi = dates.max() else { return Date.distantPast ... Date() }
+        return lo ... max(hi, lo)
+    }
+}
+
+// MARK: - Self test (only when PHOTOBRIDGE_SELFTEST=<result file> is set; never in normal use)
+
+extension AppModel {
+    func runSelfTestIfRequested() {
+        guard let path = ProcessInfo.processInfo.environment["PHOTOBRIDGE_SELFTEST"] else { return }
+        Task { @MainActor in
+            var log: [String] = []
+            for _ in 0 ..< 240 where items.isEmpty || photosProgress != nil || diskProgress != nil {
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            log.append("items=\(items.count) visible=\(visibleItems.count) sections=\(sections.count)")
+            let photo = visibleItems.first { !$0.isVideo }
+            let video = visibleItems.first { $0.isVideo }
+            for (label, item) in [("photo", photo), ("video", video)] {
+                guard let item else { log.append("\(label): none in library"); continue }
+                selection = [item.id]
+                openViewer(item.id)
+                try? await Task.sleep(for: .seconds(4))
+                log.append("\(label) viewer open=\(viewerItemID == item.id) (\(item.name))")
+                viewerItemID = nil
+                try? await Task.sleep(for: .seconds(1))
+            }
+            for g in [GroupBy.year, .day, .month] {
+                groupBy = g
+                try? await Task.sleep(for: .milliseconds(500))
+                log.append("groupBy=\(g.rawValue) sections=\(sections.count) first=\(sections.first?.key.title ?? "-")")
+            }
+            if let latest = items.compactMap(\.date).max() {
+                showPeriod(containing: latest, scope: .day)
+                try? await Task.sleep(for: .milliseconds(500))
+                log.append("day filter \(dateFilter?.title ?? "-") → \(visibleItems.count) items")
+                dateFilter = nil
+            }
+            log.append("SELFTEST DONE")
+            try? log.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+            NSApp.terminate(nil)
         }
     }
 }

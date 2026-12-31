@@ -428,31 +428,77 @@ struct DiskStorage: Equatable {
 struct MonthKey: Hashable, Comparable, Sendable {
     let year: Int
     let month: Int
+    /// 0 when the key stands for a whole month (or year).
+    let day: Int
 
     static let unknown = MonthKey(year: 0, month: 0)
 
-    init(year: Int, month: Int) {
+    init(year: Int, month: Int, day: Int = 0) {
         self.year = year
         self.month = month
+        self.day = day
     }
 
+    /// Year, month and day of a date ("Unknown date" when nil).
     init(_ date: Date?) {
         guard let date else { self = .unknown; return }
-        let c = Calendar.current.dateComponents([.year, .month], from: date)
-        self.init(year: c.year ?? 0, month: c.month ?? 0)
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        self.init(year: c.year ?? 0, month: c.month ?? 0, day: c.day ?? 0)
     }
 
     var isUnknown: Bool { year == 0 }
-    var id: String { String(format: "%04d-%02d", year, month) }
+    var monthOnly: MonthKey { MonthKey(year: year, month: month) }
+    var yearOnly: MonthKey { MonthKey(year: year, month: 0) }
+    var id: String { String(format: "%04d-%02d-%02d", year, month, day) }
 
     var monthName: String {
         guard !isUnknown, (1 ... 12).contains(month) else { return "Unknown date" }
         return Calendar.current.monthSymbols[month - 1]
     }
 
-    var title: String { isUnknown ? "Unknown date" : "\(monthName) \(year)" }
+    var date: Date? {
+        guard !isUnknown else { return nil }
+        return Calendar.current.date(from: DateComponents(year: year, month: max(1, month), day: max(1, day), hour: 12))
+    }
 
-    static func < (a: MonthKey, b: MonthKey) -> Bool { (a.year, a.month) < (b.year, b.month) }
+    /// "Wednesday, 31 December 2026", "December 2026" or "2026", depending on what the key covers.
+    var title: String {
+        if isUnknown { return "Unknown date" }
+        if day > 0, let d = date { return d.formatted(.dateTime.weekday(.wide).day().month(.wide).year()) }
+        if month > 0 { return "\(monthName) \(year)" }
+        return String(year)
+    }
+
+    /// Header text without the year (the year title is shown above): "Wednesday 31 December" / "December".
+    var shortTitle: String {
+        if isUnknown { return "Unknown date" }
+        if day > 0, let d = date { return d.formatted(.dateTime.weekday(.wide).day().month(.wide)) }
+        if month > 0 { return monthName }
+        return String(year)
+    }
+
+    static func < (a: MonthKey, b: MonthKey) -> Bool { (a.year, a.month, a.day) < (b.year, b.month, b.day) }
+}
+
+/// How the grid is split into sections.
+enum GroupBy: String, CaseIterable, Identifiable {
+    case none, year, month, day
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: "No Grouping"
+        case .year: "By Year"
+        case .month: "By Month"
+        case .day: "By Day"
+        }
+    }
+    func key(for full: MonthKey) -> MonthKey {
+        switch self {
+        case .none, .year: full.yearOnly
+        case .month: full.monthOnly
+        case .day: full
+        }
+    }
 }
 
 /// One month of the grid: header + its items (in the current sort order).
@@ -484,14 +530,32 @@ struct TimelineMonth: Identifiable, Equatable {
 struct DateFilter: Equatable {
     let year: Int
     let month: Int?
+    var day: Int? = nil
 
+    init(year: Int, month: Int?, day: Int? = nil) {
+        self.year = year
+        self.month = month
+        self.day = day
+    }
+
+    /// The day, month or year containing `date`.
+    init(date: Date, scope: GroupBy) {
+        let k = MonthKey(date)
+        switch scope {
+        case .day: self.init(year: k.year, month: k.month, day: k.day)
+        case .month: self.init(year: k.year, month: k.month)
+        default: self.init(year: k.year, month: nil)
+        }
+    }
+
+    /// `key` is an item's full date key (year, month and day).
     func includes(_ key: MonthKey) -> Bool {
-        key.year == year && (month == nil || key.month == month)
+        key.year == year && (month == nil || key.month == month) && (day == nil || key.day == day)
     }
 
     var title: String {
         if year == 0 { return "Unknown date" }
         guard let month else { return String(year) }
-        return MonthKey(year: year, month: month).title
+        return MonthKey(year: year, month: month, day: day ?? 0).title
     }
 }

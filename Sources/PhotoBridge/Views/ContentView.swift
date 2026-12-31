@@ -109,13 +109,13 @@ struct BrowserView: View {
                 .pickerStyle(.menu)
                 .help("Show photos, videos, or both")
 
+                DateFilterButton()
+
                 Menu {
                     Picker("Sort", selection: $model.sortOrder) {
                         ForEach(SortOrder.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.inline)
-                    Divider()
-                    Toggle("Group by Year & Month", isOn: $model.groupByMonth)
                 } label: {
                     Label("Sort", systemImage: "arrow.up.arrow.down")
                 }
@@ -424,5 +424,77 @@ struct ActiveFiltersBar: View {
         }
         .padding(.leading, 8).padding(.trailing, 5).padding(.vertical, 4)
         .background(Color.accentColor.opacity(0.13), in: Capsule())
+    }
+}
+
+/// Toolbar "Date" button: choose how to group (year / month / day) and show one day, month or year.
+struct DateFilterButton: View {
+    @Environment(AppModel.self) private var model
+    @State private var open = false
+
+    var body: some View {
+        Button {
+            open.toggle()
+        } label: {
+            Label(model.dateFilter?.title ?? "Date", systemImage: model.dateFilter == nil ? "calendar" : "calendar.badge.checkmark")
+        }
+        .labelStyle(.titleAndIcon)
+        .help("View by year, month or day, or show a single day, month or year")
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            DateFilterPanel(close: { open = false }).environment(model)
+        }
+    }
+}
+
+private struct DateFilterPanel: View {
+    @Environment(AppModel.self) private var model
+    let close: () -> Void
+    @State private var day = Date()
+
+    var body: some View {
+        @Bindable var model = model
+        VStack(alignment: .leading, spacing: 14) {
+            Text("View").font(.headline)
+            Picker("Group", selection: $model.groupBy) {
+                Text("Year").tag(GroupBy.year)
+                Text("Month").tag(GroupBy.month)
+                Text("Day").tag(GroupBy.day)
+                Text("None").tag(GroupBy.none)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            Divider()
+            Text("Show only").font(.headline)
+            DatePicker("Date", selection: $day, in: model.dateRange, displayedComponents: .date)
+                .datePickerStyle(.graphical)
+                .labelsHidden()
+            HStack {
+                Button("This Day") { model.showPeriod(containing: day, scope: .day); close() }
+                    .keyboardShortcut(.defaultAction)
+                Button("This Month") { model.showPeriod(containing: day, scope: .month); close() }
+                Button("This Year") { model.showPeriod(containing: day, scope: .year); close() }
+            }
+            .controlSize(.small)
+            if let f = model.dateFilter {
+                HStack {
+                    Label("Showing \(f.title)", systemImage: "calendar.badge.checkmark")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("All Dates") { model.dateFilter = nil; close() }
+                        .controlSize(.small)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 300)
+        .onAppear {
+            if let f = model.dateFilter,
+               let d = Calendar.current.date(from: DateComponents(year: f.year, month: f.month ?? 1, day: f.day ?? 1)) {
+                day = d
+            } else if let latest = model.items.compactMap(\.date).max() {
+                day = latest
+            }
+        }
     }
 }

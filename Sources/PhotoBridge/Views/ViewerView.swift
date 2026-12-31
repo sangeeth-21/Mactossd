@@ -1,4 +1,4 @@
-import AVKit
+import AVFoundation
 import SwiftUI
 
 /// Large viewer. When an image exists in both places, the Photos and SSD versions are shown side by side.
@@ -132,7 +132,7 @@ private struct ViewerPane: View {
             ZStack {
                 Color.black.opacity(0.9)
                 if let player {
-                    VideoPlayer(player: player)
+                    PlayerView(player: player)
                 } else if let image {
                     Image(nsImage: image)
                         .resizable()

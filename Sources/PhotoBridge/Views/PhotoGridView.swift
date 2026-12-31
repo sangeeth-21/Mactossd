@@ -66,11 +66,21 @@ struct MonthHeader: View {
                     .padding(.top, 14)
             }
             HStack(spacing: 10) {
-                Text(section.key.isUnknown ? "Unknown date" : section.key.monthName)
-                    .font(.headline)
-                if !section.key.isUnknown {
-                    Text(String(section.key.year)).font(.headline).foregroundStyle(.secondary)
+                Button {
+                    model.toggleDateFilter(for: section.key)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(section.startsYear || model.groupBy == .day || model.groupBy == .month
+                             ? section.key.shortTitle : section.key.title)
+                            .font(model.groupBy == .year ? .title2.bold() : .headline)
+                        if model.groupBy != .year && !section.key.isUnknown {
+                            Text(String(section.key.year)).font(.headline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help("Show only \(section.key.title) (click again for all dates)")
                 Text("\(section.items.count.formatted()) · \(Format.bytes(section.bytes))")
                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
@@ -81,7 +91,7 @@ struct MonthHeader: View {
                     Label(all ? "Deselect" : "Select", systemImage: all ? "checkmark.circle.fill" : "checkmark.circle")
                 }
                 .controlSize(.small)
-                .help(all ? "Deselect this month" : "Select every photo and video in \(section.key.title)")
+                .help(all ? "Deselect \(section.key.title)" : "Select every photo and video in \(section.key.title)")
                 GroupActionsMenu(items: section.items, title: section.key.title)
             }
             .padding(.horizontal, 10)

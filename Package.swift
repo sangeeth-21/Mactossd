@@ -9,7 +9,7 @@ let package = Package(
             name: "PhotoBridge",
             path: "Sources/PhotoBridge",
             swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .release))],
-            linkerSettings: [.linkedLibrary("sqlite3")]
+            linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("AVKit"), .linkedFramework("AVFoundation")]
         )
     ]
 )
